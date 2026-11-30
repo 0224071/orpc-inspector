@@ -1,10 +1,10 @@
 import type { Schema } from '@orpc/contract'
 import type { RouterClient } from '@orpc/server'
-import type { OrpcCall } from '../../src/core/types'
+import type { OrpcCall, OrpcCallIssue } from '../../src/core/types'
 import { createORPCClient, ORPCError } from '@orpc/client'
 import { RPCLink } from '@orpc/client/fetch'
 import { ValidationError } from '@orpc/contract'
-import { os } from '@orpc/server'
+import { onError, os } from '@orpc/server'
 import { RPCHandler } from '@orpc/server/fetch'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCallRecorder } from '../../src/core/recorder'
@@ -144,13 +144,13 @@ describe('call-recording: server input validation over HTTP', () => {
     },
   }
 
-  it('records the server 400 as server input issues with their parameters', async () => {
-    const router = {
-      profile: {
-        update: os.input(profileInput).handler(({ input }) => input),
-      },
-    }
-    const handler = new RPCHandler(router)
+  const router = {
+    profile: {
+      update: os.input(profileInput).handler(({ input }) => input),
+    },
+  }
+
+  async function recordInvalidProfile(handler: RPCHandler<Record<never, never>>) {
     const link = new RPCLink({
       url: 'http://local/rpc',
       fetch: async request => (await handler.handle(request, { prefix: '/rpc' })).response ?? new Response(null, { status: 404 }),
@@ -160,8 +160,56 @@ describe('call-recording: server input validation over HTTP', () => {
     })
     const client: RouterClient<typeof router> = createORPCClient(link)
     await expect(client.profile.update({ name: 'A', count: 1n })).rejects.toThrow('Input validation failed')
+    return getOrpcInspectorStore().list[0]!
+  }
 
-    const [call] = getOrpcInspectorStore().list
+  it('records the default server 400 with the issue messages and paths', async () => {
+    const call = await recordInvalidProfile(new RPCHandler(router))
+    expect(call).toMatchObject({
+      state: 'invalid',
+      issuesOf: 'input',
+      issuesSource: 'server',
+      status: 400,
+      issues: [
+        {
+          path: ['name'],
+          message: 'Too small: expected string to have >=2 characters',
+        },
+        {
+          path: ['count'],
+          message: 'Too small: expected bigint to be >=10',
+        },
+      ],
+    })
+  })
+
+  it('records the server 400 as server input issues with their parameters', async () => {
+    const handler = new RPCHandler(router, {
+      clientInterceptors: [
+        onError((error) => {
+          if (error instanceof ORPCError && error.code === 'BAD_REQUEST' && error.cause instanceof ValidationError) {
+            const issues = error.cause.issues.map((issue) => {
+              const { code, origin, minimum, inclusive } = issue as typeof issue & Partial<OrpcCallIssue>
+              return {
+                message: issue.message,
+                path: issue.path,
+                code,
+                origin,
+                minimum,
+                inclusive,
+              }
+            })
+            throw new ORPCError('BAD_REQUEST', {
+              message: error.message,
+              data: { issues },
+              cause: error.cause,
+            })
+          }
+        }),
+      ],
+    })
+
+    const call = await recordInvalidProfile(handler)
     expect(call).toMatchObject({
       procedure: 'profile.update',
       state: 'invalid',

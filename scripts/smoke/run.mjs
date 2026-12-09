@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { retryInstall } from './retry-install.mts'
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const { values: args } = parseArgs({
@@ -120,26 +121,6 @@ async function waitForRegistry(version, timeoutMs) {
       throw new Error(`${url} did not list ${version} within ${timeoutMs / 1000}s`)
     log(`waiting for the registry to list orpc-inspector@${version}`)
     await new Promise(r => setTimeout(r, 15_000))
-  }
-}
-
-/** Retries the install; a mirror or cache can lag behind the registry document */
-async function install(appDir, attempts) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      if (args.pm === 'pnpm')
-        run('pnpm', ['install', '--ignore-workspace'], appDir)
-      else
-        run('npm', ['install', '--no-audit', '--no-fund'], appDir)
-      return
-    }
-    catch (error) {
-      if (attempt >= attempts)
-        throw error
-      log(`install failed (attempt ${attempt} of ${attempts}); retrying in 30s`)
-      rmSync(join(appDir, 'node_modules'), { recursive: true, force: true })
-      await new Promise(r => setTimeout(r, 30_000))
-    }
   }
 }
 
@@ -404,7 +385,25 @@ async function main() {
       ...MANIFESTS[args.app](spec, args.pm),
     }, null, 2)}\n`)
 
-    await install(appDir, args.version ? 3 : 1)
+    await retryInstall({
+      install: (retry) => {
+        if (args.pm === 'pnpm') {
+          run('pnpm', ['install', '--ignore-workspace'], appDir)
+        }
+        else {
+          run('npm', [
+            'install',
+            '--no-audit',
+            '--no-fund',
+            ...(retry
+              ? ['--prefer-online']
+              : []),
+          ], appDir)
+        }
+      },
+      reset: () => rmSync(join(appDir, 'node_modules'), { recursive: true, force: true }),
+      log,
+    })
 
     const versions = scanVersions(appDir, [
       'orpc-inspector',

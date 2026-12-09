@@ -53,7 +53,8 @@ The first time the dock opens, the panel must be authorized:
 
 - It fails when `devframe` or `@devframes/hub` is installed in more than one version, or when orpc-inspector and `@vitejs/devtools` resolve different `@vitejs/devtools-kit` versions.
 - The fixtures in `scripts/smoke/fixtures/` turn off the devframe auth code (`clientAuth: false`, Nuxt `disableAuthorization`), so no code is needed.
-- On success the temp app is deleted; on failure it is kept (path in the output) with `dev.log` and `failure.png`. Pass `--keep` to keep it anyway, `--tarball <file>` to test an existing tarball, `--version <x.y.z>` to install a published version from npm (it waits up to 10 minutes for the registry to list it and retries the install), and `--dir` to choose the parent folder; it must be outside the repo.
+- On success the temp app is deleted; on failure it is kept (path in the output) with `dev.log` and `failure.png`. Pass `--keep` to keep it anyway, `--tarball <file>` to test an existing tarball, `--version <x.y.z>` to install a published version from npm (it waits up to 10 minutes for the registry to list it), and `--dir` to choose the parent folder; it must be outside the repo.
+- A failed install is retried up to three times, one minute apart, to give transitive releases time to reach the registry. The fixtures still install the latest matching versions.
 - Set `SMOKE_CHROME_PATH` to use another Chrome or Chromium binary.
 
 ## Dependencies
